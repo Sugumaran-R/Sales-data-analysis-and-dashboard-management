@@ -1,0 +1,10 @@
+[
+  {
+    "file": "sales_data.csv",
+    "rows": 100000,
+    "columns": 8,
+    "blank_cells": 35214,
+    "irregular_rows": 0,
+    "duplicate_rows": 924
+  }
+]
