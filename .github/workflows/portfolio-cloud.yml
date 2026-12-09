@@ -1,0 +1,87 @@
+name: Portfolio data quality
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 9-22 * * *'
+      timezone: 'Asia/Kolkata'
+permissions:
+  contents: write
+concurrency:
+  group: portfolio-data-quality
+  cancel-in-progress: false
+jobs:
+  audit:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Choose weekly schedule
+        id: timing
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          python3 - <<'PY'
+          import os, random
+          from datetime import datetime, timedelta
+          from zoneinfo import ZoneInfo
+          now = datetime.now(ZoneInfo("Asia/Kolkata"))
+          monday = now.date() - timedelta(days=now.weekday())
+          rng = random.Random("portfolio-audit:" + monday.isoformat())
+          rest = rng.sample(range(7), rng.randint(1, 2))
+          schedule = [([] if day in rest else sorted(rng.sample(range(9, 23), rng.randint(1, 8)))) for day in range(7)]
+          print("Weekly schedule (IST hours, minute 17):", schedule)
+          run = os.environ["EVENT"] == "workflow_dispatch" or now.hour in schedule[now.weekday()]
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write("run=" + str(run).lower() + "\n")
+          PY
+      - uses: actions/checkout@v4
+        if: steps.timing.outputs.run == 'true'
+      - name: Audit tracked CSV datasets
+        if: steps.timing.outputs.run == 'true'
+        run: |
+          python3 - <<'PY'
+          import csv, json, subprocess, hashlib
+          from pathlib import Path
+          paths = subprocess.check_output(["git", "ls-files", "-z"]).decode().split("\0")
+          results = []
+          for name in sorted(paths):
+              p = Path(name)
+              if p.suffix.lower() != ".csv" or p.is_symlink() or not p.is_file():
+                  continue
+              if p.stat().st_size > 25 * 1024 * 1024:
+                  raise ValueError("CSV exceeds audit size limit")
+              with p.open(encoding="utf-8-sig", newline="") as f:
+                  reader = csv.reader(f, strict=True)
+                  header = next(reader, [])
+                  rows = missing = irregular = duplicates = 0
+                  seen = set()
+                  for row in reader:
+                      rows += 1
+                      missing += sum(not cell.strip() for cell in row)
+                      irregular += len(row) != len(header)
+                      key = hashlib.sha256(json.dumps(row).encode()).digest()
+                      duplicates += key in seen
+                      seen.add(key)
+              results.append(dict(file=name, rows=rows, columns=len(header),
+                  blank_cells=missing, irregular_rows=irregular, duplicate_rows=duplicates))
+          if not results:
+              print("No tracked CSV datasets; no report generated.")
+          else:
+              out = Path("reports/cloud-csv-quality.json")
+              out.parent.mkdir(exist_ok=True)
+              out.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
+          PY
+      - name: Commit changed report only
+        if: steps.timing.outputs.run == 'true'
+        run: |
+          report=reports/cloud-csv-quality.json
+          if [ ! -f "$report" ]; then exit 0; fi
+          git add -- "$report"
+          if git diff --cached --quiet; then
+            echo "No data quality changes; no commit."
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "Refresh CSV data quality report"
+          git push origin HEAD
