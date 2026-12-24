@@ -59,3 +59,20 @@ This project is open-source and available under the [MIT License](LICENSE).
 
 
 
+
+
+## 📊 Dashboard Preview
+
+![Sales key insights](Sales-key-insight.png)
+
+*Key insights from the sales dashboard.*
+
+![Sales performance insight](sales-performance-insight.png)
+
+*Sales performance overview.*
+
+![Sales profit analysis](sales-profit-analysis.png)
+
+*Profit analysis view.*
+
+[Project documentation](Documentation.pdf)
